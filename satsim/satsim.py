@@ -1004,6 +1004,8 @@ def image_generator(ssp, output_dir='.', output_debug=False, dir_debug='./Debug'
         else:
             r_stars_os, c_stars_os, m_stars_os = [], [], []
             pe_stars_os = []
+            ra_stars = np.zeros(0)
+            dec_stars = np.zeros(0)
         m_stars_os_base = None
         variable_stars = None
         star_catalog = None
