@@ -1488,6 +1488,26 @@ def test_crop():
         assert(f.shape == (512, 1024))
 
 
+def test_star_annotation_threshold_without_stars():
+    """Star annotations can be on while `geometry.stars.mode` is `none`."""
+
+    queue = MultithreadedTaskQueue()
+
+    ssp = config.load_json('./tests/config_site_tle_simple.json')
+    ssp, _ = config.transform(ssp, max_stages=10, with_debug=True)
+    assert ssp['geometry']['stars']['mode'] == 'none'
+    ssp['sim']['star_annotation_threshold'] = 15
+
+    set_name = _gen_name('test_star_annotation_threshold_without_stars')
+    dirname = gen_images(ssp, eager=True, output_dir='./.images', output_debug=True, queue=queue, set_name=set_name)
+    queue.waitUntilEmpty()
+
+    with open(os.path.join(dirname, 'Annotations', set_name + '.0000.json')) as f:
+        data = json.load(f)
+
+    assert [o for o in data['data']['objects'] if o['class_name'] == 'Star'] == []
+
+
 def test_segmentation_annotation():
 
     queue = MultithreadedTaskQueue()
