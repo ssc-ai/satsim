@@ -843,7 +843,6 @@ def image_generator(ssp, output_dir='.', output_debug=False, dir_debug='./Debug'
             ssp['sim']['mode'] == 'epsf'
             and not pydash.objects.has(ssp, 'augment.fpa.psf')
             and not epsf_cfg.get('fallback_to_fft_for_models', False)
-            and ssp['sim'].get('star_render_mode', 'transform') != 'streak'
         )
 
     def _gen_psf_and_epsf_lut():
@@ -989,7 +988,7 @@ def image_generator(ssp, output_dir='.', output_debug=False, dir_debug='./Debug'
                     star_tran_os,
                     s_osf,
                     sim_mode=ssp['sim']['mode'],
-                    star_render_mode=ssp['sim']['star_render_mode'],
+                    fallback_to_fft_for_models=epsf_uses_fft_fallback,
                 )
                 logger.debug('Auto temporal oversample factor set to {}.'.format(t_osf.numpy()))
             else:
@@ -1004,6 +1003,8 @@ def image_generator(ssp, output_dir='.', output_debug=False, dir_debug='./Debug'
         else:
             r_stars_os, c_stars_os, m_stars_os = [], [], []
             pe_stars_os = []
+            ra_stars = np.zeros(0)
+            dec_stars = np.zeros(0)
         m_stars_os_base = None
         variable_stars = None
         star_catalog = None
@@ -1408,11 +1409,9 @@ def image_generator(ssp, output_dir='.', output_debug=False, dir_debug='./Debug'
                         point_rendering=point_rendering,
                         batch_size_cap=epsf_batch_size_cap,
                         batch_element_budget=epsf_batch_element_budget,
-                        phase_oversample=epsf_phase_oversample,
                         fallback_to_fft_for_models=epsf_cfg.get('fallback_to_fft_for_models', False),
                         psf_os=psf_os_curr,
                         psf_support_shape=(psf_h_os, psf_w_os),
-                        epsf_normalize=epsf_cfg.get('normalize', False),
                         epsf_crop=frame_epsf_crop_cfg,
                         epsf_metadata=epsf_metadata,
                         star_position_transform=star_position_transform,
@@ -2053,7 +2052,9 @@ def _epsf_lut_cache_param(ssp, height_os, width_os, y_ifov, x_ifov, s_osf):
     return {
         '$cache': cache_path,
         'cache_type': 'epsf_lut',
-        'cache_version': 1,
+        # Older LUTs may contain registration or legacy CPU FFT errors. Rebuild
+        # for every device: a CPU-generated table can also be loaded on a GPU.
+        'cache_version': 3,
         'render_mode': 'epsf',
         's_osf': int(s_osf),
         'psf_generation_shape_os': [int(height_os), int(width_os)],
@@ -2133,8 +2134,13 @@ def _match_detector_parity(size, reference_size):
 
 def _auto_temporal_osf_for_star_motion(
         h_fpa_pad_os, w_fpa_pad_os, t_exposure, star_rot_rate, star_tran_os,
-        s_osf, sim_mode='fftconv2p', star_render_mode='transform'):
-    """Return the automatic temporal oversampling factor for star rendering."""
+        s_osf, sim_mode='fftconv2p', fallback_to_fft_for_models=False):
+    """Return the automatic temporal oversampling factor for star rendering.
+
+    Native ePSF stars use the detector-pixel trail length for either
+    ``star_render_mode``. FFT modes, and ePSF with
+    ``fallback_to_fft_for_models``, keep the finer oversampled-pixel rule.
+    """
     rrr, ccc = rotate_and_translate(
         h_fpa_pad_os,
         w_fpa_pad_os,
@@ -2148,11 +2154,10 @@ def _auto_temporal_osf_for_star_motion(
     ccc -= [0, w_fpa_pad_os]
     trail_os = tf.reduce_max(tf.sqrt(rrr * rrr + ccc * ccc))
 
-    star_render_mode = normalize_star_render_mode(star_render_mode)
-    if sim_mode == 'epsf' and star_render_mode == 'transform':
+    if sim_mode == 'epsf' and not fallback_to_fft_for_models:
         t_osf = tf.cast(tf.math.ceil(trail_os / tf.cast(s_osf, tf.float32)) + 1, tf.int32)
     else:
-        # Preserve the legacy FFT/streak oversampled-pixel rule.
+        # Preserve the legacy FFT oversampled-pixel rule.
         t_osf = tf.cast(trail_os + 1, tf.int32)
     return tf.maximum(t_osf, tf.constant(1, tf.int32))
 
